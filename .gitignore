@@ -47,6 +47,7 @@ logs/
 .DS_Store
 Thumbs.db
 
-# NÃO EXCLUIR as pastas EPG (comentadas)
-# epg_files/
-# backups/
+# Dados gerados localmente, publicados somente como anexos de release
+/epg_files/
+/backups/
+.ruff_cache/

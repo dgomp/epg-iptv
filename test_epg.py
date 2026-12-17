@@ -1,11 +1,13 @@
-#!/usr/bin/env python3
 """
 Script de teste para o EPG Downloader
 Verifica se todas as dependências estão funcionando
 """
 
-import sys
 import importlib
+import sys
+
+from config import EPG_CONFIG
+
 
 def test_imports():
     """Testa se todas as dependências podem ser importadas"""
@@ -34,10 +36,10 @@ def test_epg_downloader():
     """Testa se a classe EPGDownloader pode ser instanciada"""
     try:
         from epg_downloader import EPGDownloader
-        downloader = EPGDownloader()
+        EPGDownloader()
         print("✅ EPGDownloader - Instanciado com sucesso")
         return True
-    except Exception as e:
+    except (ImportError, KeyError, OSError) as e:
         print(f"❌ EPGDownloader - FALHOU: {e}")
         return False
 
@@ -45,7 +47,7 @@ def test_url_accessibility():
     """Testa se a URL do EPG está acessível"""
     try:
         import requests
-        url = "https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz"
+        url = EPG_CONFIG["url"]
         
         print(f"🌐 Testando acesso à URL: {url}")
         response = requests.head(url, timeout=10)
@@ -57,8 +59,11 @@ def test_url_accessibility():
             print(f"⚠️ URL retornou status: {response.status_code}")
             return False
             
-    except Exception as e:
-        print(f"❌ Erro ao acessar URL: {e}")
+    except ImportError:
+        print("❌ Instale as dependências de requirements.txt")
+        return False
+    except requests.RequestException as e:
+        print(f"❌ Erro ao acessar URL ({type(e).__name__})")
         return False
 
 def main():
@@ -91,4 +96,4 @@ def main():
         return 1
 
 if __name__ == "__main__":
-    sys.exit(main()) 
+    sys.exit(main())

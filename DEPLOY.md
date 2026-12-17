@@ -1,163 +1,55 @@
-# 🚀 Guia de Deploy - EPG IPTV
+# Operação do EPG no GitHub Actions
 
-Este guia explica como configurar e fazer deploy do projeto EPG IPTV no GitHub.
+## Antes da primeira publicação
 
-## 📋 Pré-requisitos
+O repositório precisa ter o GitHub Actions habilitado. A branch de publicação é a `main`. Em um fork, confirme que o agendamento está ativo. Para execução manual, entre com uma conta que possa gravar no repositório.
 
-- Conta no GitHub
-- Git instalado localmente
-- Python 3.12 para reproduzir a versão usada no GitHub Actions
+O [workflow de CI](.github/workflows/ci.yml) lê o código, instala o ambiente, executa Ruff e pip-audit e roda a suíte isolada. A CI também é chamada pelo [workflow de atualização](.github/workflows/update_epg.yml) antes do download real.
 
-## 🔧 Passo a Passo
+Somente o job `update-epg` solicita `contents: write` para criar a release e gravar o status. O checkout não guarda credenciais. O job usa o token temporário do GitHub. Mantenha o padrão de leitura nas configurações gerais. A automação dispensa tokens pessoais e aprovação de pull requests pelo bot.
 
-### 1. Preparar o Repositório Local
+Se a política da branch bloquear o push de status, preserve a proteção. Confira se a release já foi publicada e planeje uma alternativa para o status antes de tentar novamente.
 
-```bash
-# Clone o repositório (se ainda não tiver)
-git clone https://github.com/dgomp/epg-iptv.git
-cd epg-iptv
+## Verificação local
 
-# Ou se já estiver no diretório, inicialize o git
-git init
-git remote add origin https://github.com/dgomp/epg-iptv.git
+Use Python 3.12. Na raiz do projeto, execute cada comando após o sucesso do anterior.
+
+```powershell
+python -m pip install -r requirements.txt
 ```
 
-### 2. Configurar o Git
-
-```bash
-git config user.name "dgomp"
-git config user.email "seu-email@exemplo.com"
+```powershell
+python -m pip check
 ```
 
-### 3. Fazer o Primeiro Commit
-
-```bash
-git add .
-git commit -m "🎉 Commit inicial: EPG IPTV Downloader"
-git branch -M main
-git push -u origin main
+```powershell
+python -m unittest discover -s tests -v
 ```
 
-### 4. Configurar GitHub Actions
+A suíte usa HTTP local, arquivos temporários e uma execução do módulo em outro processo. Não acessa a fonte pública. Para consultar a disponibilidade do provedor, use o diagnóstico separado.
 
-1. **Vá para seu repositório no GitHub**
-2. **Clique na aba "Actions"**
-3. **Clique em "Configure" no workflow "Atualizar EPG Automaticamente"**
-4. **Clique em "Commit changes"**
-
-### 5. Configurar Permissões
-
-1. **Vá para Settings > Actions > General**
-2. **Em "Workflow permissions" selecione:**
-   - ✅ "Read and write permissions"
-   - ✅ "Allow GitHub Actions to create and approve pull requests"
-3. **Clique em "Save"**
-
-### 6. Testar o Sistema
-
-```bash
-# Instalar dependências
-pip install -r requirements.txt
-
-# Executar teste
+```powershell
 python test_epg.py
+```
 
-# Executar download manual
+O comando abaixo realiza um download real. Reserve espaço para o gzip, o XML e seu backup, além das versões já presentes.
+
+```powershell
 python epg_downloader.py
 ```
 
-## 🔄 Configurações Avançadas
+## Publicação e verificação
 
-### Alterar Frequência de Atualização
+1. Abra **Actions > Atualizar EPG Automaticamente > Run workflow** e selecione `main`. O agendamento diário permanece às 10h UTC (7h de Brasília). O horário efetivo pode variar.
+2. Acompanhe os jobs de validação e publicação. Um push inicia a CI, sem gerar uma release.
+3. Confira se a [última release](https://github.com/dgomp/epg-iptv/releases/latest) tem o XML e o gzip da nova execução. Verifique se o tamanho do XML corresponde ao [status da main](https://raw.githubusercontent.com/dgomp/epg-iptv/main/epg_status.txt).
+4. Acompanhe o tamanho do XML. O GitHub exige [menos de 2 GiB por arquivo](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases). Se o XML ultrapassar o limite, decida como hospedar o XML antes de trocar o endereço usado pelos players.
 
-Edite `.github/workflows/update_epg.yml`:
+## Recuperação e manutenção
 
-```yaml
-on:
-  schedule:
-    - cron: '0 */6 * * *'  # A cada 6 horas
-    - cron: '0 6,18 * * *' # 2x por dia
-    - cron: '0 6 * * 1'    # Semanal (segundas)
-```
-
-### Configurar Retenção de Arquivos
-
-Edite `config.py`:
-
-```python
-CLEANUP_CONFIG = {
-    'keep_days': 30,  # Manter por 30 dias
-    'max_files': 100, # Máximo 100 arquivos
-}
-```
-
-### Personalizar URL do EPG
-
-Edite `config.py`:
-
-```python
-EPG_CONFIG = {
-    'url': 'sua_nova_url_aqui',
-    # ... outras configurações
-}
-```
-
-## 📊 Monitoramento
-
-### Verificar Status
-
-- **GitHub Actions**: Aba "Actions" do repositório
-- **Logs**: Arquivo `epg_download.log`
-- **Arquivos**: Diretório `epg_files/`
-
-### Executar Manualmente
-
-1. **Vá para Actions > Atualizar EPG Automaticamente**
-2. **Clique em "Run workflow"**
-3. **Clique em "Run workflow" novamente**
-
-## 🚨 Solução de Problemas
-
-### Erro de Permissões
-
-```bash
-# Verificar configuração do git
-git config --list
-
-# Reconfigurar se necessário
-git config user.name "dgomp"
-git config user.email "seu-email@exemplo.com"
-```
-
-### GitHub Actions Não Executa
-
-1. **Verificar se está habilitado**
-2. **Verificar permissões**
-3. **Verificar sintaxe do cron**
-4. **Verificar logs de erro**
-
-### Download Falha
-
-1. **Verificar conectividade**
-2. **Verificar se a URL está acessível**
-3. **Verificar logs para detalhes**
-4. **Testar manualmente**
-
-## 🔗 Links Úteis
-
-- [GitHub Actions Documentation](https://docs.github.com/en/actions)
-- [Cron Syntax](https://crontab.guru/)
-- [Python Requests](https://requests.readthedocs.io/)
-
-## 📞 Suporte
-
-Se encontrar problemas:
-
-1. **Verifique os logs**
-2. **Execute os testes**
-3. **Abra uma issue no GitHub**
-4. **Consulte a documentação**
-
----
-
-O workflow está agendado para as 10h UTC (7h de Brasília) todos os dias.
+- Se o download, a descompactação ou a validação falhar, confira os logs e a disponibilidade da fonte. A etapa de publicação será ignorada. O XML local anterior continua disponível quando já existia.
+- A release e o commit de status são etapas distintas. Se só o commit falhar, verifique a release antes de repetir o processo. Confira as políticas da branch e se a `main` avançou durante a execução. Evite forçar o push.
+- Depois de corrigir um workflow, inicie uma nova execução em `main`. A opção de repetir uma execução antiga usa o commit original.
+- URL, tempo de espera, limites e retenção dos XMLs locais ficam em [config.py](config.py). O cron e a versão do Python ficam nos workflows. Verifique os dois arquivos ao trocar a versão do Python.
+- As dependências de execução estão em [requirements.txt](requirements.txt) com versões e hashes. Para atualizar, confira os hashes dos pacotes no PyPI, mantenha os arquivos compatíveis com Linux e Windows, rode a CI e revise a mudança em commit próprio. A auditoria cobre os pacotes do ambiente da aplicação. As ferramentas de CI são instaladas à parte.
+- Ao atualizar uma Action, confira o SHA completo no repositório oficial, a versão indicada no comentário e as mudanças de permissões e runtime. Revalide os dois workflows.

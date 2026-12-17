@@ -11,22 +11,12 @@ Este arquivo contém exemplos práticos de como usar o sistema EPG IPTV.
 python epg_downloader.py
 ```
 
-**Saída esperada:**
-```
-2024-01-15 10:30:00 - INFO - Diretório criado: epg_files
-2024-01-15 10:30:00 - INFO - Diretório criado: backups
-2024-01-15 10:30:00 - INFO - Iniciando download de: https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
-2024-01-15 10:30:05 - INFO - Arquivo comprimido salvo: epg_ripper_ALL_SOURCES1_20240115_103000.xml.gz
-2024-01-15 10:30:06 - INFO - Arquivo descomprimido: epg_ripper_ALL_SOURCES1_20240115_103000.xml
-2024-01-15 10:30:06 - INFO - Backup criado: backups/epg_ripper_ALL_SOURCES1_20240115_103000.xml
-2024-01-15 10:30:06 - INFO - Download concluído com sucesso!
-2024-01-15 10:30:06 - INFO - Processo concluído com sucesso!
-```
+Em caso de sucesso, o log registra o nome do XML validado e o comando retorna código zero. Confira o arquivo `epg_files/epg_latest.xml`.
 
 ### 2. Executar Testes
 
 ```bash
-# Verificar se tudo está funcionando
+# Testar a integração com a URL real sem baixar o guia completo
 python test_epg.py
 ```
 
@@ -63,18 +53,9 @@ python test_epg.py
 Edite `config.py`:
 
 ```python
-# Alterar URL do EPG
-EPG_CONFIG = {
-    'url': 'https://outro-servidor.com/epg.xml.gz',
-    'timeout': 60,  # Aumentar timeout
-    'retry_attempts': 5,  # Mais tentativas
-}
-
-# Alterar retenção de arquivos
-CLEANUP_CONFIG = {
-    'keep_days': 30,  # Manter por 30 dias
-    'max_files': 100, # Máximo 100 arquivos
-}
+EPG_CONFIG["url"] = "https://outro-servidor.com/epg.xml.gz"
+EPG_CONFIG["timeout"] = 60
+CLEANUP_CONFIG["keep_days"] = 30
 ```
 
 ### 2. Executar com Python
@@ -114,11 +95,11 @@ grep "ERROR" epg_download.log
 ```
 epg-iptv/
 ├── epg_files/
-│   ├── epg_ripper_ALL_SOURCES1_20240115_103000.xml.gz
-│   ├── epg_ripper_ALL_SOURCES1_20240115_103000.xml
-│   └── epg_latest.xml -> epg_ripper_ALL_SOURCES1_20240115_103000.xml
+│   ├── epg_ripper_ALL_SOURCES1_20240115_103000_123456.xml.gz
+│   ├── epg_ripper_ALL_SOURCES1_20240115_103000_123456.xml
+│   └── epg_latest.xml => epg_ripper_ALL_SOURCES1_20240115_103000_123456.xml
 ├── backups/
-│   └── epg_ripper_ALL_SOURCES1_20240115_103000.xml
+│   └── epg_ripper_ALL_SOURCES1_20240115_103000_123456.xml
 ├── epg_download.log
 └── ... outros arquivos
 ```
@@ -151,7 +132,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY . .
+COPY epg_downloader.py xmltv.py config.py ./
 
 CMD ["python", "epg_downloader.py"]
 ```
@@ -190,11 +171,8 @@ echo "Erros encontrados: $(grep -c 'ERROR' epg_download.log)"
 ### 1. Erro de Permissão
 
 ```bash
-# Dar permissão de execução
-chmod +x epg_downloader.py
-
-# Verificar permissões
-ls -la epg_downloader.py
+# Verificar as permissões de gravação dos diretórios locais
+ls -ld . epg_files backups
 ```
 
 ### 2. Erro de Dependências
@@ -203,8 +181,6 @@ ls -la epg_downloader.py
 # Instalar dependências
 pip install -r requirements.txt
 
-# Ou instalar manualmente
-pip install requests
 ```
 
 ### 3. Erro de Rede
@@ -237,4 +213,4 @@ curl -I https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
 
 ---
 
-💡 **Dica**: Sempre execute os testes primeiro para garantir que tudo está funcionando! 
+Para testar sem acessar a fonte externa, execute `python -m unittest discover -s tests -v`.

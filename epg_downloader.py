@@ -1,118 +1,123 @@
-#!/usr/bin/env python3
-"""
-EPG Downloader - Script para automatizar o download de arquivos EPG
-Baixa automaticamente o arquivo EPG mais recente do epgshare01.online
-"""
+"""Atualiza o EPG local a partir do XMLTV compactado."""
 
-import os
-import sys
 import gzip
-import shutil
-import requests
-from datetime import datetime
 import logging
+import os
+import shutil
+import sys
+import tempfile
+import time
+import zlib
+from contextlib import ExitStack
+from datetime import UTC, datetime
+from pathlib import Path
+from xml.parsers.expat import ExpatError
 
-# Configuração de logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('epg_download.log'),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
+import requests
+
+from config import CLEANUP_CONFIG, DIRECTORIES, EPG_CONFIG, LOGGING_CONFIG
+from xmltv import validate_and_extract
+
+LOGGER = logging.getLogger(__name__)
+PREFIX = "epg_ripper_ALL_SOURCES1_"
+CHUNK_SIZE = 128 * 1024
+
+
+def download_gzip(url, target):
+    with requests.get(
+        url, stream=True, timeout=EPG_CONFIG["timeout"], allow_redirects=False
+    ) as response:
+        if response.status_code != 200:
+            raise ValueError(f"Resposta HTTP inesperada ({response.status_code})")
+        for chunk in response.iter_content(CHUNK_SIZE):
+            if target.tell() + len(chunk) > EPG_CONFIG["max_gzip_bytes"]:
+                raise ValueError("Gzip excede o limite configurado")
+            target.write(chunk)
+
+
+def replace_latest(xml_path):
+    """Preserva a versão anterior até que o novo link esteja pronto."""
+    with tempfile.TemporaryDirectory(dir=xml_path.parent) as tmp:
+        link = Path(tmp) / "epg_latest.xml"
+        if os.name == "nt":
+            # Um hard link no mesmo volume dispensa a permissão de criar symlinks.
+            link.hardlink_to(xml_path)
+        else:
+            link.symlink_to(xml_path.name)
+        os.replace(link, xml_path.parent / link.name)
+
+
+def new_file(path, rollback):
+    # A abertura exclusiva protege arquivos existentes em caso de colisão.
+    output = path.open("xb")
+    rollback.callback(path.unlink, missing_ok=True)
+    return output
+
 
 class EPGDownloader:
     def __init__(self):
-        self.epg_url = "https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz"
-        self.output_dir = "epg_files"
-        self.backup_dir = "backups"
-        
+        self.epg_url = EPG_CONFIG["url"]
+        self.output_dir = DIRECTORIES["epg_files"]
+        self.backup_dir = DIRECTORIES["backups"]
+
     def create_directories(self):
-        """Cria os diretórios necessários se não existirem"""
-        for directory in [self.output_dir, self.backup_dir]:
-            if not os.path.exists(directory):
-                os.makedirs(directory)
-                logging.info(f"Diretório criado: {directory}")
-    
+        for directory in (self.output_dir, self.backup_dir):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+
     def download_epg(self):
-        """Baixa o arquivo EPG comprimido"""
         try:
-            logging.info(f"Iniciando download de: {self.epg_url}")
-            
-            response = requests.get(self.epg_url, timeout=30)
-            response.raise_for_status()
-            
-            # Nome do arquivo com timestamp
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            gz_filename = f"epg_ripper_ALL_SOURCES1_{timestamp}.xml.gz"
-            xml_filename = f"epg_ripper_ALL_SOURCES1_{timestamp}.xml"
-            
-            gz_path = os.path.join(self.output_dir, gz_filename)
-            xml_path = os.path.join(self.output_dir, xml_filename)
-            
-            # Salva o arquivo comprimido
-            with open(gz_path, 'wb') as f:
-                f.write(response.content)
-            
-            logging.info(f"Arquivo comprimido salvo: {gz_filename}")
-            
-            # Descomprime o arquivo
-            with gzip.open(gz_path, 'rb') as f_in:
-                with open(xml_path, 'wb') as f_out:
-                    shutil.copyfileobj(f_in, f_out)
-            
-            logging.info(f"Arquivo descomprimido: {xml_filename}")
-            
-            # Cria backup
-            backup_path = os.path.join(self.backup_dir, xml_filename)
-            shutil.copy2(xml_path, backup_path)
-            logging.info(f"Backup criado: {backup_path}")
-            
-            # Cria link simbólico para o arquivo mais recente
-            latest_link = os.path.join(self.output_dir, "epg_latest.xml")
-            if os.path.exists(latest_link):
-                os.remove(latest_link)
-            os.symlink(xml_filename, latest_link)
-            
-            logging.info("Download concluído com sucesso!")
+            self.create_directories()
+            stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
+            xml = Path(self.output_dir) / f"{PREFIX}{stamp}.xml"
+            archive = xml.with_suffix(".xml.gz")
+            backup = Path(self.backup_dir) / xml.name
+            with ExitStack() as rollback:
+                with new_file(archive, rollback) as target:
+                    download_gzip(self.epg_url, target)
+                with gzip.open(archive, "rb") as source, new_file(xml, rollback) as target:
+                    validate_and_extract(source, target, EPG_CONFIG["max_xml_bytes"])
+                with xml.open("rb") as source, new_file(backup, rollback) as target:
+                    shutil.copyfileobj(source, target, CHUNK_SIZE)
+                replace_latest(xml)
+                rollback.pop_all()
+            LOGGER.info("Download concluído com sucesso! %s", xml.name)
             return True
-            
-        except requests.exceptions.RequestException as e:
-            logging.error(f"Erro no download: {e}")
-            return False
-        except Exception as e:
-            logging.error(f"Erro inesperado: {e}")
-            return False
-    
-    def cleanup_old_files(self, keep_days=7):
-        """Remove arquivos antigos para economizar espaço"""
-        try:
-            current_time = datetime.now()
-            for filename in os.listdir(self.output_dir):
-                if filename.startswith("epg_ripper_ALL_SOURCES1_") and filename.endswith(".xml"):
-                    file_path = os.path.join(self.output_dir, filename)
-                    file_time = datetime.fromtimestamp(os.path.getctime(file_path))
-                    
-                    if (current_time - file_time).days > keep_days:
-                        os.remove(file_path)
-                        logging.info(f"Arquivo antigo removido: {filename}")
-                        
-        except Exception as e:
-            logging.error(f"Erro na limpeza: {e}")
+        except requests.RequestException as exc:
+            LOGGER.error("Falha de rede (%s)", type(exc).__name__)
+        except (OSError, EOFError, ExpatError, zlib.error, ValueError) as exc:
+            LOGGER.error("Falha na atualização (%s) %s", type(exc).__name__, exc)
+        return False
+
+    def cleanup_old_files(self, keep_days=None):
+        if keep_days is None:
+            keep_days = CLEANUP_CONFIG["keep_days"]
+        if keep_days < 0:
+            raise ValueError("A retenção não pode ser negativa")
+        cutoff = time.time() - keep_days * 86400
+        directory = Path(self.output_dir)
+        latest = directory / "epg_latest.xml"
+        for path in directory.glob(f"{PREFIX}*.xml"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            if path.stat().st_mtime < cutoff and not path.samefile(latest):
+                path.unlink()
+
 
 def main():
-    """Função principal"""
+    logging.basicConfig(
+        level=LOGGING_CONFIG["level"],
+        format=LOGGING_CONFIG["format"],
+        handlers=[logging.FileHandler(LOGGING_CONFIG["file"]), logging.StreamHandler(sys.stdout)],
+    )
     downloader = EPGDownloader()
-    downloader.create_directories()
-    
-    if downloader.download_epg():
+    if not downloader.download_epg():
+        return 1
+    try:
         downloader.cleanup_old_files()
-        logging.info("Processo concluído com sucesso!")
-        sys.exit(0)
-    else:
-        logging.error("Falha no download do EPG")
-        sys.exit(1)
+    except OSError as exc:
+        LOGGER.warning("Não foi possível limpar XMLs antigos (%s)", exc)
+    return 0
+
 
 if __name__ == "__main__":
-    main() 
+    sys.exit(main())

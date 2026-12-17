@@ -31,8 +31,12 @@ Este projeto automatiza o download e atualização de arquivos EPG (Electronic P
 epg-iptv/
 ├── .github/
 │   └── workflows/
+│       ├── ci.yml                  # Verificações em ambiente isolado
 │       └── update_epg.yml          # Workflow automático com Releases
-├── epg_downloader.py              # Script principal
+├── config.py                      # Fonte, limites e diretórios locais
+├── epg_downloader.py              # Download, backup e substituição do link
+├── xmltv.py                       # Validação incremental do guia
+├── tests/                         # Testes isolados com servidor local
 ├── requirements.txt                # Dependências Python
 ├── epg_status.txt                 # Status da última atualização
 └── README.md                      # Este arquivo
@@ -115,16 +119,36 @@ O projeto já está configurado para executar automaticamente via GitHub Actions
 
 1. **Fork ou clone** este repositório para sua conta GitHub
 2. **Habilite GitHub Actions** no repositório
-3. **Configure permissões** para permitir que Actions criem Releases
+3. Confira as [permissões e a execução manual](DEPLOY.md).
+
+### Testes e publicação
+
+Execute a suíte sem acessar o provedor, após instalar as dependências.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+O [workflow de CI](.github/workflows/ci.yml) verifica o código com Ruff, audita as dependências resolvidas com pip-audit e roda os testes em pull requests e alterações na `main`. Uma alteração exclusiva em `epg_status.txt` não inicia a CI por push.
+
+A [atualização do guia](.github/workflows/update_epg.yml) também exige a aprovação desses testes. Apenas o job de publicação na `main` tem permissão de escrita. O agendamento e a execução manual compartilham uma fila para evitar publicações simultâneas.
+
+### Integridade do guia
+
+O download é feito em blocos. O script exige HTTP 200 sem redirecionamento e limita o gzip a 512 MiB. O XML deve ter menos de 2 GiB, respeitando o [limite por arquivo do GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+A validação exige XML bem formado, raiz `tv`, pelo menos um canal com identificador e um programa com atributo `channel`. Declarações DTD são recusadas. A checagem é estrutural e não garante que a programação esteja atualizada ou que todos os canais estejam presentes.
+
+O arquivo `epg_latest.xml` só é substituído após validação e backup. Em uma falha tratada, os arquivos incompletos da tentativa são removidos. No Windows, o diretório precisa aceitar links físicos. Reserve espaço para o gzip e duas cópias do XML. A limpeza automática cobre os XMLs locais antigos em `epg_files/`. Os arquivos compactados e backups locais permanecem, então acompanhe o uso de disco.
 
 ## 🔧 Configuração
 
 ### Personalizar URL do EPG
 
-Edite o arquivo `epg_downloader.py` e modifique a variável `epg_url`:
+Edite a chave `url` de `EPG_CONFIG` em [config.py](config.py). Escolha uma fonte HTTPS confiável que forneça diretamente o gzip.
 
 ```python
-self.epg_url = "sua_url_do_epg_aqui"
+EPG_CONFIG["url"] = "https://exemplo.org/guia.xml.gz"
 ```
 
 ### Alterar Frequência de Atualização
@@ -205,4 +229,4 @@ Este projeto está licenciado sob a Licença MIT - veja o arquivo [LICENSE](LICE
 
 ---
 
-⭐ **Se este projeto foi útil, considere dar uma estrela!** 
+⭐ **Se este projeto foi útil, considere dar uma estrela!**
