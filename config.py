@@ -2,12 +2,18 @@
 Arquivo de configuração centralizada para o EPG Downloader
 """
 
+RELEASE_LIMIT_BYTES = 2 * 1024**3
+RELEASE_WARNING_PERCENT = 95
+MAX_RELEASE_AGE_HOURS = 36
+
 # Configurações da URL do EPG
 EPG_CONFIG = {
     'url': 'https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz',
     'timeout': 30,  # Segundos sem receber dados
+    'retry_delays': (2, 4),  # Segundos antes da segunda e da terceira tentativa
+    'max_retry_after': 60,  # Abortar se o servidor pedir uma espera maior
     'max_gzip_bytes': 512 * 1024**2,
-    'max_xml_bytes': 2 * 1024**3 - 1,  # Cada arquivo da release deve ter menos de 2 GiB.
+    'max_xml_bytes': RELEASE_LIMIT_BYTES - 1,
 }
 
 # Configurações de diretórios

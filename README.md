@@ -32,10 +32,12 @@ epg-iptv/
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml                  # Verificações em ambiente isolado
+│       ├── monitor_epg.yml         # Acompanhamento da última release
 │       └── update_epg.yml          # Workflow automático com Releases
 ├── config.py                      # Fonte, limites e diretórios locais
 ├── epg_downloader.py              # Download, backup e substituição do link
 ├── xmltv.py                       # Validação incremental do guia
+├── monitor_epg.py                 # Tamanho do XML e idade da release
 ├── tests/                         # Testes isolados com servidor local
 ├── requirements.txt                # Dependências Python
 ├── epg_status.txt                 # Status da última atualização
@@ -137,7 +139,9 @@ A [atualização do guia](.github/workflows/update_epg.yml) também exige a apro
 
 O download é feito em blocos. O script exige HTTP 200 sem redirecionamento e limita o gzip a 512 MiB. O XML deve ter menos de 2 GiB, respeitando o [limite por arquivo do GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
 
-A validação exige XML bem formado, raiz `tv`, pelo menos um canal com identificador e um programa com atributo `channel`. Declarações DTD são recusadas. A checagem é estrutural e não garante que a programação esteja atualizada ou que todos os canais estejam presentes.
+A validação exige XML bem formado, raiz `tv`, pelo menos um canal com identificador e um programa com atributo `channel` em andamento ou com início nas próximas 24 horas. O guia pode incluir programas antigos. A verificação não garante a cobertura de todos os canais. Declarações DTD são recusadas.
+
+Em falhas temporárias de rede ou do servidor, o download pode ser repetido até duas vezes. Cada tentativa recomeça do primeiro byte. Se todas falharem ou a programação estiver desatualizada, o processo termina com erro antes da publicação.
 
 O arquivo `epg_latest.xml` só é substituído após validação e backup. Em uma falha tratada, os arquivos incompletos da tentativa são removidos. No Windows, o diretório precisa aceitar links físicos. Reserve espaço para o gzip e duas cópias do XML. A limpeza automática cobre os XMLs locais antigos em `epg_files/`. Os arquivos compactados e backups locais permanecem, então acompanhe o uso de disco.
 
@@ -162,6 +166,10 @@ Edite o arquivo `.github/workflows/update_epg.yml` e modifique o cron:
 ```
 
 ## 📊 Monitoramento
+
+O [monitor independente](.github/workflows/monitor_epg.yml) consulta a última release a cada seis horas. Ele falha se a publicação tiver 36 horas ou mais ou se faltar o XML ou o gzip completo. Ao atingir 95% do limite de 2 GiB, o GitHub Actions exibe um aviso de tamanho. Veja [como interpretar os alertas](DEPLOY.md#monitoramento).
+
+O [Dependabot](.github/dependabot.yml) verifica semanalmente as dependências Python e as Actions. As atualizações propostas passam por revisão e CI.
 
 ### Status da Atualização
 

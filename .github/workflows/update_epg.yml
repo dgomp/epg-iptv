@@ -40,6 +40,9 @@ jobs:
       - name: Executar download do EPG
         run: python epg_downloader.py
 
+      - name: Verificar margem de tamanho do XML
+        run: python monitor_epg.py --xml epg_files/epg_latest.xml
+
       - name: Criar arquivo de status
         run: |
           xml=epg_files/epg_latest.xml

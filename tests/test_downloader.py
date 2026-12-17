@@ -7,7 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -18,14 +18,40 @@ from config import EPG_CONFIG
 from epg_downloader import EPGDownloader
 from xmltv import validate_and_extract
 
+START = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y%m%d%H%M%S +0000").encode()
 XML = (
     b'<tv><channel id="a"><display-name>A</display-name></channel>'
-    b'<programme channel="a" start="20261217000000 +0000"><title>T</title></programme></tv>'
+    b'<programme channel="a" start="' + START + b'"><title>T</title></programme></tv>'
 )
 ARCHIVE = gzip.compress(XML)
 
 
 class XmltvTest(unittest.TestCase):
+    def test_current_programme_or_start_within_24_hours_in_utc(self):
+        now = datetime(2026, 12, 17, 12, tzinfo=UTC)
+        for times, valid in (
+            (b'start="20261217083000 -0300" stop="20261217093000 -0300"', True),
+            (b'start="20261217120000"', True),
+            (b'start="20261218115959 +0000"', True),
+            (b'start="20261218120000 +0000"', False),
+            (b'start="20261217110000" stop="20261217120000"', False),
+            (b'start="20261217110000"', False),
+            (b'start="20261217130000" stop="20261217120000"', False),
+            (b'start="20260230000000"', False),
+            (b'start="2026121712"', False),
+            (b'', False),
+        ):
+            with self.subTest(times=times):
+                data = (b'<tv><channel id="a"/><programme channel="a" start="invalid"/>'
+                        b'<programme channel="a" ' + times + b'/></tv>')
+                out = BytesIO()
+                if valid:
+                    validate_and_extract(BytesIO(data), out, len(data), now=now)
+                    self.assertEqual(out.getvalue(), data)
+                else:
+                    with self.assertRaisesRegex(ValueError, "24 horas"):
+                        validate_and_extract(BytesIO(data), out, len(data), now=now)
+
     def test_exact_limit_across_multiple_blocks(self):
         xml = XML.replace(b"<title>T", b"<title>" + b"x" * 140000)
         out = BytesIO()
@@ -56,7 +82,16 @@ class XmltvTest(unittest.TestCase):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.calls += 1
+        if self.server.calls <= self.server.interruptions:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(self.server.payload)))
+            self.end_headers()
+            self.wfile.write(self.server.payload[:140000])
+            return
         self.send_response(self.server.status)
+        if self.server.retry_after:
+            self.send_header("Retry-After", self.server.retry_after)
         self.end_headers()
         self.wfile.write(self.server.payload)
 
@@ -75,6 +110,9 @@ class DownloadTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.server.status = 200
+        self.server.calls = 0
+        self.server.interruptions = 0
+        self.server.retry_after = None
         self.server.payload = ARCHIVE
         self.app = EPGDownloader()
         self.app.epg_url = f"http://127.0.0.1:{self.server.server_port}/guide.gz"
@@ -120,7 +158,8 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertEqual(self.latest.read_bytes(), XML)
 
-    def test_invalid_download_leaves_previous_version_and_no_partial_files(self):
+    @patch("epg_downloader.time.sleep")
+    def test_invalid_download_leaves_previous_version_and_no_partial_files(self, sleep):
         self.assertTrue(self.app.download_epg())
         for status, data in (
             (503, ARCHIVE),
@@ -128,10 +167,39 @@ class DownloadTest(unittest.TestCase):
             (200, ARCHIVE[:-4]),
             (200, b"invalid"),
             (200, gzip.compress(b"<tv>")),
+            (200, gzip.compress(XML.replace(START, b"20000101000000 +0000"))),
         ):
             with self.subTest(status=status, payload=data[:10]):
                 self.server.status, self.server.payload = status, data
                 self.assert_preserved()
+        self.assertEqual(self.server.calls, 9)
+        self.assertEqual([c.args for c in sleep.call_args_list], [(2,), (4,)])
+
+    @patch("epg_downloader.time.sleep")
+    def test_interrupted_stream_restarts_without_old_bytes(self, sleep):
+        self.server.interruptions = 1
+        data = XML.replace(b"<title>T", b"<title>" + b"t" * 150000)
+        self.server.payload = gzip.compress(data, compresslevel=0)
+        with self.assertLogs("epg_downloader", level="WARNING"):
+            self.assertTrue(self.app.download_epg())
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.server.calls, 2)
+        self.assertEqual(self.latest.read_bytes(), data)
+        (archive,) = self.app.output_dir.glob("*.gz")
+        self.assertEqual(archive.read_bytes(), self.server.payload)
+
+    @patch("epg_downloader.time.sleep")
+    def test_rate_limit_respects_retry_after_and_aborts_long_wait(self, sleep):
+        self.assertTrue(self.app.download_epg())
+        self.server.status = 429
+        self.server.retry_after = "12"
+        self.assert_preserved()
+        self.assertEqual([c.args for c in sleep.call_args_list], [(12,), (12,)])
+        sleep.reset_mock()
+        self.server.retry_after = "120"
+        self.assert_preserved()
+        self.assertEqual(self.server.calls, 5)
+        sleep.assert_not_called()
 
     def test_gzip_limit(self):
         with patch.dict(EPG_CONFIG, max_gzip_bytes=len(ARCHIVE)):

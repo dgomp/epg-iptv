@@ -10,6 +10,7 @@ import time
 import zlib
 from contextlib import ExitStack
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
@@ -21,18 +22,63 @@ from xmltv import validate_and_extract
 LOGGER = logging.getLogger(__name__)
 PREFIX = "epg_ripper_ALL_SOURCES1_"
 CHUNK_SIZE = 128 * 1024
+TRANSIENT_STATUS = {408, 429, 500, 502, 503, 504}
 
 
-def download_gzip(url, target):
+def retry_delay(header, minimum):
+    if not header:
+        return minimum
+    try:
+        if header.isdecimal():
+            seconds = int(header)
+        else:
+            seconds = (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds()
+    except (ValueError, TypeError, OverflowError):
+        return minimum
+    if seconds > EPG_CONFIG["max_retry_after"]:
+        raise ValueError("Retry-After excede a espera máxima configurada")
+    return max(minimum, seconds)
+
+
+def download_once(url, target):
     with requests.get(
         url, stream=True, timeout=EPG_CONFIG["timeout"], allow_redirects=False
     ) as response:
+        if response.status_code in TRANSIENT_STATUS:
+            response.raise_for_status()
         if response.status_code != 200:
             raise ValueError(f"Resposta HTTP inesperada ({response.status_code})")
         for chunk in response.iter_content(CHUNK_SIZE):
             if target.tell() + len(chunk) > EPG_CONFIG["max_gzip_bytes"]:
                 raise ValueError("Gzip excede o limite configurado")
             target.write(chunk)
+
+
+def download_gzip(url, target):
+    delays = iter(EPG_CONFIG["retry_delays"])
+    while True:
+        try:
+            download_once(url, target)
+            return
+        except requests.exceptions.SSLError:
+            raise
+        except (
+            requests.ConnectionError,
+            requests.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+            requests.HTTPError,
+        ) as exc:
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            reason = type(exc).__name__
+            if exc.response is not None:
+                reason = f"HTTP {exc.response.status_code}"
+                delay = retry_delay(exc.response.headers.get("Retry-After"), delay)
+            LOGGER.warning("%s. Nova tentativa em %s s", reason, delay)
+        target.seek(0)
+        target.truncate()
+        time.sleep(delay)
 
 
 def replace_latest(xml_path):
