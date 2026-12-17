@@ -1,11 +1,11 @@
-EPG atualizado em 2026-12-17 03:55:17 UTC
+EPG atualizado em 2026-12-17 08:27:28 UTC
 Arquivo mais recente: epg_latest.xml
-Tamanho: 1965334857 bytes
-Última modificação: 2026-12-17 03:55:14.361253884 +0000
+Tamanho: 1968084736 bytes
+Última modificação: 2026-12-17 08:27:25.593369915 +0000
 Arquivos disponíveis localmente:
-total 2119732
-drwxr-xr-x 2 runner runner       4096 Dec 17 03:55 .
-drwxr-xr-x 6 runner runner       4096 Dec 17 03:55 ..
-lrwxrwxrwx 1 runner runner         43 Dec 17 03:55 epg_latest.xml -> epg_ripper_ALL_SOURCES1_20261217_035510.xml
--rw-r--r-- 1 runner runner 1965334857 Dec 17 03:55 epg_ripper_ALL_SOURCES1_20261217_035510.xml
--rw-r--r-- 1 runner runner  205251738 Dec 17 03:55 epg_ripper_ALL_SOURCES1_20261217_035510.xml.gz
+total 2123728
+drwxr-xr-x 2 runner runner       4096 Dec 17 08:27 .
+drwxr-xr-x 8 runner runner       4096 Dec 17 08:26 ..
+lrwxrwxrwx 1 runner runner         50 Dec 17 08:27 epg_latest.xml -> epg_ripper_ALL_SOURCES1_20261217_082653_184090.xml
+-rw-r--r-- 1 runner runner 1968084736 Dec 17 08:27 epg_ripper_ALL_SOURCES1_20261217_082653_184090.xml
+-rw-r--r-- 1 runner runner  206590040 Dec 17 08:26 epg_ripper_ALL_SOURCES1_20261217_082653_184090.xml.gz
