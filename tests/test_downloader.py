@@ -16,7 +16,8 @@ from xml.parsers.expat import ExpatError
 
 from config import EPG_CONFIG
 from epg_downloader import EPGDownloader
-from xmltv import validate_and_extract
+from retention import local_candidates
+from xmltv import compact_xml, validate_and_extract
 
 START = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y%m%d%H%M%S +0000").encode()
 XML = (
@@ -27,6 +28,50 @@ ARCHIVE = gzip.compress(XML)
 
 
 class XmltvTest(unittest.TestCase):
+    def test_only_structural_formatting_removed_even_across_blocks(self):
+        content = (
+            b'<title lang="pt">  A &amp; B  </title>\n   '
+            b'<desc> x <b> y </b> z <![CDATA[   <tag>  ]]> </desc>'
+        )
+        data = XML.replace(b"<tv>", b"<tv>\n  <!-- note -->\n ").replace(
+            b"<title>T</title>", b"\n   " + content + b"\n"
+        )
+        expected = XML.replace(b"<tv>", b"<tv><!-- note -->").replace(
+            b"<title>T</title>", content.replace(b"\n   ", b"")
+        )
+        with patch("xmltv.BLOCK_SIZE", 7):
+            guide = validate_and_extract(BytesIO(data), None, len(data))
+            out = BytesIO()
+            compact_xml(BytesIO(data), out, guide, len(expected))
+            self.assertEqual(out.getvalue(), expected)
+            with self.assertRaisesRegex(ValueError, "saída"):
+                compact_xml(BytesIO(data), BytesIO(), guide, len(expected) - 1)
+            with self.assertRaisesRegex(ValueError, "limite"):
+                validate_and_extract(BytesIO(data), None, len(data) - 1)
+
+    def test_preserve_inherited_space_mixed_content_and_direct_cdata(self):
+        for data in (
+            XML.replace(b"<tv>", b'<tv xml:space="preserve"> \n ').replace(b"<title>", b"  <title>"),
+            XML.replace(b"<title>", b" \n <title>").replace(b"</programme>", b" x </programme>"),
+            XML.replace(b"<title>", b" \n <![CDATA[  ]]> <title>"),
+            XML.replace(b"<tv>", b"<tv> \n ").decode().encode("utf-16"),
+        ):
+            with self.subTest(content=data[:40]):
+                guide = validate_and_extract(BytesIO(data), None, len(data))
+                out = BytesIO()
+                compact_xml(BytesIO(data), out, guide, len(data))
+                self.assertEqual(out.getvalue(), data)
+
+    def test_channel_references_and_repeated_identifiers(self):
+        data = XML.replace(b"</tv>", b'<channel id="a"/></tv>')
+        out = BytesIO()
+        guide = validate_and_extract(BytesIO(data), out, len(data))
+        self.assertEqual((guide.channels, guide.repeated_ids, guide.programmes), (1, 1, 1))
+        self.assertEqual(out.getvalue(), data)
+        for bad in (b'<programme channel="b"/>', b'<channel id=" "/>', b'<programme/>'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate_and_extract(BytesIO(XML.replace(b"</tv>", bad + b"</tv>")), None, 1024)
+
     def test_current_programme_or_start_within_24_hours_in_utc(self):
         now = datetime(2026, 12, 17, 12, tzinfo=UTC)
         for times, valid in (
@@ -128,7 +173,7 @@ class DownloadTest(unittest.TestCase):
                     "-c",
                     (
                         "import runpy, sys; from config import EPG_CONFIG; "
-                        "EPG_CONFIG['url'] = sys.argv[1]; "
+                        "EPG_CONFIG['url'] = sys.argv.pop(1); "
                         "runpy.run_module('epg_downloader', run_name='__main__')"
                     ),
                     self.app.epg_url,
@@ -221,17 +266,52 @@ class DownloadTest(unittest.TestCase):
             self.server.payload = ARCHIVE[:15]
             self.assert_preserved()
 
-    def test_cleanup_keeps_active_version_and_unrelated_files(self):
+    def test_compact_archive_matches_xml_and_backup_and_limit_failure_rolls_back(self):
+        data = XML.replace(b"<title>", b"\n  <title>")
+        self.server.payload = gzip.compress(data)
+        with patch("epg_downloader.RELEASE_LIMIT_BYTES", len(XML) + 1):
+            self.assertTrue(self.app.download_epg(compact=True))
+        self.assertEqual(self.latest.read_bytes(), XML)
+        self.assertEqual(gzip.decompress(self.app.archive.read_bytes()), XML)
+        self.assertEqual((self.app.backup_dir / self.app.xml.name).read_bytes(), XML)
+        self.assertEqual(self.app.guide.input_bytes, len(data))
+        with patch("epg_downloader.RELEASE_LIMIT_BYTES", len(XML)), self.assertLogs(level="ERROR"):
+            self.assertFalse(self.app.download_epg(compact=True))
+        self.assertEqual(self.latest.read_bytes(), XML)
+        self.assertEqual(list(self.app.output_dir.glob("*.gz")), [self.app.archive])
+
+    def test_invalid_optimized_output_or_changed_counts_preserve_active_version(self):
         self.assertTrue(self.app.download_epg())
-        (previous,) = self.app.output_dir.glob("epg_ripper*.xml")
-        self.assertTrue(self.app.download_epg())
+        extra = XML.replace(b"</tv>", b'<channel id="extra"/></tv>')
+        for broken in (XML[:-5], extra, XML.replace(START, b"20000101000000 +0000")):
+            with (
+                self.subTest(size=len(broken)),
+                patch(
+                    "epg_downloader.compact_xml",
+                    side_effect=lambda src, dst, guide, limit, data=broken: dst.write(data),
+                ),
+                self.assertLogs(level="ERROR"),
+            ):
+                self.assertFalse(self.app.download_epg(compact=True))
+                self.assertEqual(self.latest.read_bytes(), XML)
+                self.assertEqual(list(self.app.output_dir.glob("*.gz")), [self.app.archive])
+
+    def test_retention_only_lists_old_complete_groups_except_latest_and_recovery(self):
+        for i in range(3):
+            self.assertTrue(self.app.download_epg())
+            if i == 0:
+                oldest = self.app.xml
         other = self.app.output_dir / "other.xml"
         other.write_bytes(b"keep")
-        for path in self.app.output_dir.glob("*.xml"):
+        for path in self.root.rglob("*.xml*"):
             os.utime(path, (1, 1))
-        self.app.cleanup_old_files(keep_days=1)
-        self.assertFalse(previous.exists())
+        folders = self.app.output_dir, self.app.backup_dir
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(local_candidates(*folders, 1), [(oldest.name, 2 * len(XML) + len(ARCHIVE))])
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        os.utime(self.app.backup_dir / oldest.name, None)
+        self.assertEqual(local_candidates(*folders, 1), [])
         self.assertEqual(self.latest.read_bytes(), XML)
         self.assertEqual(other.read_bytes(), b"keep")
         with self.assertRaises(ValueError):
-            self.app.cleanup_old_files(-1)
+            local_candidates(*folders, -1)

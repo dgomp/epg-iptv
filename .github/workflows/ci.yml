@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore: [epg_status.txt]
+    paths-ignore: [epg_status.txt, epg_check.json]
   workflow_call:
 
 permissions:

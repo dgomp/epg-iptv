@@ -1,6 +1,8 @@
 """Atualiza o EPG local a partir do XMLTV compactado."""
 
+import argparse
 import gzip
+import hashlib
 import logging
 import os
 import shutil
@@ -16,8 +18,8 @@ from xml.parsers.expat import ExpatError
 
 import requests
 
-from config import CLEANUP_CONFIG, DIRECTORIES, EPG_CONFIG, LOGGING_CONFIG
-from xmltv import validate_and_extract
+from config import DIRECTORIES, EPG_CONFIG, LOGGING_CONFIG, RELEASE_LIMIT_BYTES
+from xmltv import compact_xml, validate_and_extract
 
 LOGGER = logging.getLogger(__name__)
 PREFIX = "epg_ripper_ALL_SOURCES1_"
@@ -100,6 +102,42 @@ def new_file(path, rollback):
     return output
 
 
+def digest(stream):
+    return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def prepare_guide(url, xml, archive, rollback, compact):
+    limit = EPG_CONFIG["max_xml_bytes"]
+    with new_file(xml, rollback) as target, new_file(archive, rollback) as compressed:
+        if not compact:
+            download_gzip(url, compressed)
+            compressed.flush()
+            with gzip.open(archive, "rb") as source:
+                return validate_and_extract(source, target, min(limit, RELEASE_LIMIT_BYTES - 1))
+
+        with tempfile.TemporaryFile(dir=xml.parent) as original:
+            download_gzip(url, original)
+            original.seek(0)
+            with gzip.GzipFile(fileobj=original, mode="rb") as source:
+                guide = validate_and_extract(source, None, limit)
+                source.rewind()
+                compact_xml(source, target, guide, RELEASE_LIMIT_BYTES - 1)
+
+        target.flush()
+        with xml.open("rb") as source, gzip.GzipFile(
+            filename="", fileobj=compressed, mode="wb", mtime=0, compresslevel=6
+        ) as output:
+            result = validate_and_extract(source, output, RELEASE_LIMIT_BYTES - 1)
+            if (result.channels, result.repeated_ids, result.programmes) != (
+                guide.channels, guide.repeated_ids, guide.programmes
+            ):
+                raise ValueError("Contagens XMLTV divergentes após a otimização")
+    with xml.open("rb") as source, gzip.open(archive, "rb") as restored:
+        if digest(source) != digest(restored):
+            raise ValueError("Gzip não corresponde ao XML otimizado")
+    return guide
+
+
 class EPGDownloader:
     def __init__(self):
         self.epg_url = EPG_CONFIG["url"]
@@ -110,7 +148,7 @@ class EPGDownloader:
         for directory in (self.output_dir, self.backup_dir):
             Path(directory).mkdir(parents=True, exist_ok=True)
 
-    def download_epg(self):
+    def download_epg(self, *, compact=False):
         try:
             self.create_directories()
             stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
@@ -118,14 +156,19 @@ class EPGDownloader:
             archive = xml.with_suffix(".xml.gz")
             backup = Path(self.backup_dir) / xml.name
             with ExitStack() as rollback:
-                with new_file(archive, rollback) as target:
-                    download_gzip(self.epg_url, target)
-                with gzip.open(archive, "rb") as source, new_file(xml, rollback) as target:
-                    validate_and_extract(source, target, EPG_CONFIG["max_xml_bytes"])
+                guide = prepare_guide(self.epg_url, xml, archive, rollback, compact)
                 with xml.open("rb") as source, new_file(backup, rollback) as target:
                     shutil.copyfileobj(source, target, CHUNK_SIZE)
+                output_bytes = xml.stat().st_size
                 replace_latest(xml)
                 rollback.pop_all()
+            self.xml, self.archive, self.guide = xml, archive, guide
+            LOGGER.info(
+                "Entrada %d bytes, saída %d bytes, %d canais distintos, "
+                "%d IDs repetidos e %d programas",
+                guide.input_bytes, output_bytes, guide.channels,
+                guide.repeated_ids, guide.programmes,
+            )
             LOGGER.info("Download concluído com sucesso! %s", xml.name)
             return True
         except requests.RequestException as exc:
@@ -134,35 +177,18 @@ class EPGDownloader:
             LOGGER.error("Falha na atualização (%s) %s", type(exc).__name__, exc)
         return False
 
-    def cleanup_old_files(self, keep_days=None):
-        if keep_days is None:
-            keep_days = CLEANUP_CONFIG["keep_days"]
-        if keep_days < 0:
-            raise ValueError("A retenção não pode ser negativa")
-        cutoff = time.time() - keep_days * 86400
-        directory = Path(self.output_dir)
-        latest = directory / "epg_latest.xml"
-        for path in directory.glob(f"{PREFIX}*.xml"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            if path.stat().st_mtime < cutoff and not path.samefile(latest):
-                path.unlink()
-
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compact", action="store_true", help="Otimizar a formatação XMLTV")
+    args = parser.parse_args()
     logging.basicConfig(
         level=LOGGING_CONFIG["level"],
         format=LOGGING_CONFIG["format"],
         handlers=[logging.FileHandler(LOGGING_CONFIG["file"]), logging.StreamHandler(sys.stdout)],
     )
     downloader = EPGDownloader()
-    if not downloader.download_epg():
-        return 1
-    try:
-        downloader.cleanup_old_files()
-    except OSError as exc:
-        LOGGER.warning("Não foi possível limpar XMLs antigos (%s)", exc)
-    return 0
+    return 0 if downloader.download_epg(compact=args.compact) else 1
 
 
 if __name__ == "__main__":

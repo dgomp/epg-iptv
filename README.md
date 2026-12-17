@@ -6,24 +6,26 @@
 
 ## 🎯 Descrição
 
-Este projeto automatiza o download e atualização de arquivos EPG (Electronic Program Guide) para sistemas IPTV. O sistema baixa automaticamente o arquivo EPG mais recente do [epgshare01.online](https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz) e disponibiliza via GitHub Releases para fácil acesso.
+Este projeto baixa o guia XMLTV diretamente do [EPGShare01](https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz), verifica a programação e mantém uma cópia local para uso em IPTV.
+
+**Por padrão, a automação faz uma prévia sem publicar.** Para habilitar novas releases, confira primeiro as autorizações de uso dos dados e os [modos de publicação](DEPLOY.md#modos-de-publicação). A URL existente continua apontando para a última release pública, que pode estar desatualizada.
 
 ## ✨ Características
 
 - **🔄 Atualização Automática**: Executa diariamente às 7:00 GMT-3 (10:00 UTC) via GitHub Actions
 - **📦 Download Inteligente**: Baixa e descomprime arquivos .gz automaticamente
-- **🚀 GitHub Releases**: Disponibiliza arquivos EPG via Releases automáticos
+- **GitHub Releases** com comparação de SHA-256 para evitar versões idênticas
 - **💾 Sistema de Backup**: Mantém histórico de versões anteriores
 - **📝 Logging Completo**: Registra todas as operações para auditoria
-- **🔗 Arquivo Sempre Atualizado**: Sempre disponível no release mais recente
+- **Retenção simulada** de XMLs, compactados, backups e releases, sem exclusões
 
 ## 🚀 Como Funciona
 
 1. **Agendamento**: O GitHub Actions executa o script diariamente às 7:00 GMT-3
 2. **Download**: Baixa o arquivo EPG comprimido do servidor
-3. **Processamento**: Descomprime o arquivo e cria backup
-4. **Release**: Cria automaticamente um GitHub Release com os arquivos EPG
-5. **Disponibilização**: Arquivos ficam acessíveis para download direto
+3. Valida o XMLTV, otimiza a formatação no modo compacto e cria backup.
+4. Com publicação habilitada, verifica os anexos da última release e só publica se o XML mudou.
+5. Registra a verificação mesmo quando a release é mantida.
 
 ## 📁 Estrutura do Projeto
 
@@ -37,7 +39,9 @@ epg-iptv/
 ├── config.py                      # Fonte, limites e diretórios locais
 ├── epg_downloader.py              # Download, backup e substituição do link
 ├── xmltv.py                       # Validação incremental do guia
-├── monitor_epg.py                 # Tamanho do XML e idade da release
+├── monitor_epg.py                 # Tamanho, anexos e última verificação
+├── publish_epg.py                 # Prévia, comparação e publicação
+├── retention.py                   # Simulação de retenção local e remota
 ├── tests/                         # Testes isolados com servidor local
 ├── requirements.txt                # Dependências Python
 ├── epg_status.txt                 # Status da última atualização
@@ -46,12 +50,13 @@ epg-iptv/
 
 ## 📥 Como Acessar o EPG
 
-### **🚀 Link Direto para Download (RECOMENDADO):**
+### Endereço compatível com as instalações existentes
 ```
 https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
 ```
 
 ### **📋 GitHub Releases:**
+- As novas releases também oferecem `epg_latest.xml.gz` no mesmo diretório. Releases legadas têm gzip com data no nome.
 - **Releases:** https://github.com/dgomp/epg-iptv/releases
 - **Mais recente:** https://github.com/dgomp/epg-iptv/releases/latest
 - **Arquivo EPG:** `epg_latest.xml` disponível para download
@@ -68,7 +73,7 @@ https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
    https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
    ```
 2. **Cole no seu player IPTV** (VLC, Kodi, Tivimate, etc.)
-3. **O EPG será sempre atualizado** automaticamente
+3. Confira a data da última verificação no status antes de contar com a atualização automática.
 
 ### **Para Aplicações Web/API:**
 ```javascript
@@ -87,7 +92,7 @@ fetch('https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
 - **Tamanho do XML** variável, registrado em bytes no arquivo `epg_status.txt` a cada atualização bem-sucedida
 - **Fonte:** epgshare01.online
 - **Atualização:** Diária às 7:00 GMT-3
-- **Disponibilidade:** 24/7 via GitHub Releases
+- **Disponibilidade** depende da publicação e do GitHub Releases.
 
 ## 🛠️ Instalação e Uso
 
@@ -131,19 +136,27 @@ Execute a suíte sem acessar o provedor, após instalar as dependências.
 python -m unittest discover -s tests -v
 ```
 
-O [workflow de CI](.github/workflows/ci.yml) verifica o código com Ruff, audita as dependências resolvidas com pip-audit e roda os testes em pull requests e alterações na `main`. Uma alteração exclusiva em `epg_status.txt` não inicia a CI por push.
+O [workflow de CI](.github/workflows/ci.yml) verifica o código com Ruff, audita as dependências resolvidas com pip-audit e roda os testes em pull requests e alterações na `main`. Mudanças apenas em `epg_status.txt` e `epg_check.json` não iniciam a CI por push.
 
 A [atualização do guia](.github/workflows/update_epg.yml) também exige a aprovação desses testes. Apenas o job de publicação na `main` tem permissão de escrita. O agendamento e a execução manual compartilham uma fila para evitar publicações simultâneas.
 
 ### Integridade do guia
 
-O download é feito em blocos. O script exige HTTP 200 sem redirecionamento e limita o gzip a 512 MiB. O XML deve ter menos de 2 GiB, respeitando o [limite por arquivo do GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+O download em blocos exige HTTP 200 sem redirecionamento e limita o gzip a 512 MiB. A entrada descompactada admite até 3 GiB. O XML final deve ter menos de 2 GiB, respeitando o [limite por arquivo do GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases). O modo original aplica o limite final já na extração.
 
-A validação exige XML bem formado, raiz `tv`, pelo menos um canal com identificador e um programa com atributo `channel` em andamento ou com início nas próximas 24 horas. O guia pode incluir programas antigos. A verificação não garante a cobertura de todos os canais. Declarações DTD são recusadas.
+A validação exige XML bem formado com raiz `tv`, canais identificados e programas vinculados a canais declarados. Pelo menos um programa deve estar em andamento ou começar nas próximas 24 horas. O guia pode incluir programas antigos. IDs repetidos são contabilizados e preservados. A verificação não garante a cobertura de todos os canais. Declarações DTD são recusadas.
+
+O comando local padrão mantém o XML e o gzip originais. Para testar a otimização local em um diretório de trabalho separado, execute o comando abaixo. Confira nomes, horários, textos e replay nos players antes de adotar esse modo.
+
+```powershell
+python epg_downloader.py --compact
+```
+
+O otimizador remove apenas espaços de formatação diretamente em `tv`, `channel` e `programme` quando o conteúdo permite. Preserva textos, conteúdo misto, CDATA e `xml:space="preserve"`. Não corta canais nem dias. Revalida a saída, compara contagens e confere o SHA-256 do gzip descompactado contra o XML final.
 
 Em falhas temporárias de rede ou do servidor, o download pode ser repetido até duas vezes. Cada tentativa recomeça do primeiro byte. Se todas falharem ou a programação estiver desatualizada, o processo termina com erro antes da publicação.
 
-O arquivo `epg_latest.xml` só é substituído após validação e backup. Em uma falha tratada, os arquivos incompletos da tentativa são removidos. No Windows, o diretório precisa aceitar links físicos. Reserve espaço para o gzip e duas cópias do XML. A limpeza automática cobre os XMLs locais antigos em `epg_files/`. Os arquivos compactados e backups locais permanecem, então acompanhe o uso de disco.
+O arquivo `epg_latest.xml` só é substituído após validação e backup. Uma falha tratada descarta os arquivos incompletos criados pela tentativa. No Windows, o diretório precisa aceitar links físicos. Reserve espaço para o gzip, o XML e o backup, além do histórico local. A limpeza automática foi desativada. Consulte a [simulação de retenção](DEPLOY.md#retenção).
 
 ## 🔧 Configuração
 
@@ -167,7 +180,7 @@ Edite o arquivo `.github/workflows/update_epg.yml` e modifique o cron:
 
 ## 📊 Monitoramento
 
-O [monitor independente](.github/workflows/monitor_epg.yml) consulta a última release a cada seis horas. Ele falha se a publicação tiver 36 horas ou mais ou se faltar o XML ou o gzip completo. Ao atingir 95% do limite de 2 GiB, o GitHub Actions exibe um aviso de tamanho. Veja [como interpretar os alertas](DEPLOY.md#monitoramento).
+O [monitor independente](.github/workflows/monitor_epg.yml) consulta a última release a cada seis horas. Alerta em 90%, sinaliza nível crítico em 95% e rejeita anexos a partir de 2 GiB. Falha se os anexos divergirem do registro ou se a última verificação válida tiver pelo menos 36 horas. Antes do primeiro registro usa a data de publicação. Veja [como interpretar os alertas](DEPLOY.md#monitoramento).
 
 O [Dependabot](.github/dependabot.yml) verifica semanalmente as dependências Python e as Actions. As atualizações propostas passam por revisão e CI.
 
@@ -222,7 +235,7 @@ Contribuições são bem-vindas! Para contribuir:
 
 ## 📄 Licença
 
-Este projeto está licenciado sob a Licença MIT - veja o arquivo [LICENSE](LICENSE) para detalhes.
+A [licença MIT](LICENSE) cobre o código e a documentação originais deste projeto. Os dados de programação, descrições, imagens e logotipos de terceiros não são licenciados por este repositório. Consulte os termos e autorizações dos respectivos titulares. A disponibilidade da fonte e este aviso não comprovam permissão de redistribuição ou adaptação.
 
 ## 🙏 Agradecimentos
 

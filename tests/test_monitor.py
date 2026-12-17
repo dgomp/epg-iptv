@@ -19,9 +19,12 @@ class MonitorTest(unittest.TestCase):
         }
 
     def test_size_warning_and_hard_limit(self):
-        threshold = (95 * RELEASE_LIMIT_BYTES + 99) // 100
+        threshold = (90 * RELEASE_LIMIT_BYTES + 99) // 100
+        critical = (95 * RELEASE_LIMIT_BYTES + 99) // 100
         self.assertTrue(size_report(threshold - 1).startswith("XML com "))
         self.assertTrue(size_report(threshold).startswith("::warning"))
+        self.assertNotIn("crítico", size_report(critical - 1))
+        self.assertIn("crítico", size_report(critical))
         self.assertTrue(size_report(RELEASE_LIMIT_BYTES - 1).startswith("::warning"))
         for size in (0, RELEASE_LIMIT_BYTES):
             with self.assertRaises(ValueError):

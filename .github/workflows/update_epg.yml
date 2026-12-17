@@ -37,53 +37,21 @@ jobs:
       - name: Instalar dependências
         run: python -m pip install -r requirements.txt
 
-      - name: Executar download do EPG
-        run: python epg_downloader.py
-
-      - name: Verificar margem de tamanho do XML
-        run: python monitor_epg.py --xml epg_files/epg_latest.xml
-
-      - name: Criar arquivo de status
-        run: |
-          xml=epg_files/epg_latest.xml
-          if [ ! -s "$xml" ]; then
-            echo "::error::EPG ausente ou vazio em $xml"
-            exit 1
-          fi
-          {
-            date -u +'EPG atualizado em %Y-%m-%d %H:%M:%S UTC'
-            echo "Arquivo mais recente: epg_latest.xml"
-            stat -L --printf='Tamanho: %s bytes\nÚltima modificação: %y\n' "$xml"
-            echo "Arquivos disponíveis localmente:"
-            ls -la epg_files/
-          } > epg_status.txt
-
-      - name: Criar Release com arquivos EPG
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          fail_on_unmatched_files: true
-          files: |
-            epg_files/epg_latest.xml
-            epg_files/*.xml.gz
-          tag_name: epg-${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: "EPG Atualizado - ${{ github.run_number }}"
-          body: |
-            EPG atualizado automaticamente
-            - **epg_latest.xml** para sistemas IPTV
-            - **.xml.gz** para download compactado
-            - [Execução ${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-          draft: false
-          prerelease: false
+      - name: Validar, comparar e publicar se autorizado
+        env:
+          EPG_PUBLICATION: ${{ vars.EPG_PUBLICATION }}
+          GH_TOKEN: ${{ vars.EPG_PUBLICATION != '' && github.token || '' }}
+        run: python publish_epg.py
 
       - name: Commit do status
+        if: vars.EPG_PUBLICATION != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add -- epg_status.txt
+          git add -- epg_status.txt epg_check.json
           if ! git diff --cached --quiet; then
-            git commit -m "Atualização automática do EPG - $GITHUB_RUN_NUMBER" -- epg_status.txt
+            git commit -m "Verificação automática do EPG - $GITHUB_RUN_NUMBER" -- epg_status.txt epg_check.json
             git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
           fi

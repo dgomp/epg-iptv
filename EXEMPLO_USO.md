@@ -71,10 +71,15 @@ success = downloader.download_epg()
 
 if success:
     print("✅ Download realizado com sucesso!")
-    # Limpar arquivos antigos
-    downloader.cleanup_old_files(keep_days=14)
+    print(downloader.guide.programmes, "programas")
 else:
     print("❌ Falha no download")
+```
+
+Para listar conjuntos locais com mais de 14 dias, sem apagá-los, use a simulação separada. O antigo método `cleanup_old_files` foi retirado.
+
+```powershell
+python retention.py --days 14
 ```
 
 ### 3. Monitorar Logs
@@ -200,15 +205,15 @@ curl -I https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
 - Use `epg_latest.xml` como fonte para seu player
 
 ### 2. **Servidor Compartilhado**
-- Configure para executar a cada 6 horas
-- Compartilhe o arquivo via HTTP/FTP
+- Confirme os direitos de redistribuição e as atribuições exigidas pelos titulares antes de compartilhar a grade.
+- Sem essa confirmação, distribua apenas o software e oriente a obtenção diretamente da fonte.
 
 ### 3. **Desenvolvimento**
 - Execute manualmente para testes
 - Monitore logs para debug
 
 ### 4. **Produção**
-- Use GitHub Actions para automação
+- Confira os [modos de publicação](DEPLOY.md#modos-de-publicação) antes de usar o GitHub Actions.
 - Configure alertas para falhas
 
 ---
