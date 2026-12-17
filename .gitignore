@@ -50,4 +50,7 @@ Thumbs.db
 # Dados gerados localmente, publicados somente como anexos de release
 /epg_files/
 /backups/
+/privado/
+*.m3u
+*.m3u8
 .ruff_cache/

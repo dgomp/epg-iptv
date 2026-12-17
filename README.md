@@ -50,6 +50,10 @@ epg-iptv/
 
 ## 📥 Como Acessar o EPG
 
+### TiviMate em várias TVs
+
+Use o [guia de configuração com QR codes e associação de canais](docs/tivimate.md) para cadastrar as grades brasileiras diretamente do EPGShare01. O celular pode servir de teclado para a Android TV. A ferramenta local preenche identificadores ausentes em uma cópia da playlist M3U, sem alterar a original. Funciona independentemente da publicação no GitHub.
+
 ### Endereço compatível com as instalações existentes
 ```
 https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
