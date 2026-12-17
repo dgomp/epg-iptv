@@ -1,7 +1,7 @@
 # 📺 EPG IPTV - Atualizador Automático
 
 [![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-Automático-blue?style=flat-square)](https://github.com/dgomp/epg-iptv/actions)
-[![Python](https://img.shields.io/badge/Python-3.9+-green?style=flat-square)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.12-green?style=flat-square)](https://python.org)
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 ## 🎯 Descrição
@@ -78,7 +78,7 @@ fetch('https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
 ## 📊 Informações dos Arquivos
 
 - **Formato:** XML (EPG padrão)
-- **Tamanho:** ~1.3 GB (descomprimido)
+- **Tamanho do XML** variável, registrado em bytes no arquivo `epg_status.txt` a cada atualização bem-sucedida
 - **Fonte:** epgshare01.online
 - **Atualização:** Diária às 7:00 GMT-3
 - **Disponibilidade:** 24/7 via GitHub Releases
@@ -87,7 +87,7 @@ fetch('https://github.com/dgomp/epg-iptv/releases/latest/download/epg_latest.xml
 
 ### Pré-requisitos
 
-- Python 3.9 ou superior
+- Python 3.12 para reproduzir o ambiente da automação
 - Acesso à internet
 - Conta no GitHub (para automação)
 
@@ -154,6 +154,12 @@ Acesse a aba "Actions" no seu repositório para:
 - Monitorar performance
 
 ## 🚨 Solução de Problemas
+
+### Falha em “Configurar Python”
+
+O [workflow](.github/workflows/update_epg.yml) usa Ubuntu 26.04 x64 e Python 3.12.
+Antes de trocar a imagem ou o Python, confira a combinação no [manifesto do GitHub](https://github.com/actions/python-versions/blob/main/versions-manifest.json).
+Após enviar uma correção para a branch `main`, use **Actions > Atualizar EPG Automaticamente > Run workflow** e selecione `main`. Reexecutar uma tentativa antiga usa o commit original.
 
 ### Erro de Download
 

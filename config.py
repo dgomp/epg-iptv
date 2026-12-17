@@ -29,8 +29,8 @@ LOGGING_CONFIG = {
     'file': 'epg_download.log',
 }
 
-# Configurações do GitHub Actions
+# Referência apenas. O GitHub Actions lê .github/workflows/update_epg.yml.
 GITHUB_ACTIONS_CONFIG = {
-    'schedule': '0 6 * * *',  # Cron: diariamente às 6:00 UTC
-    'python_version': '3.9',
+    'schedule': '0 10 * * *',
+    'python_version': '3.12',
 } 

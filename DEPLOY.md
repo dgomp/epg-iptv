@@ -6,7 +6,7 @@ Este guia explica como configurar e fazer deploy do projeto EPG IPTV no GitHub.
 
 - Conta no GitHub
 - Git instalado localmente
-- Python 3.9+ (para testes locais)
+- Python 3.12 para reproduzir a versão usada no GitHub Actions
 
 ## 🔧 Passo a Passo
 
@@ -160,4 +160,4 @@ Se encontrar problemas:
 
 ---
 
-🎯 **Lembre-se**: O sistema executará automaticamente todos os dias às 6:00 UTC! 
+O workflow está agendado para as 10h UTC (7h de Brasília) todos os dias.
